@@ -1,5 +1,8 @@
 # LedgerFlow — Multi-Currency Team Wallet & Idempotent Ledger API
 
+* **Live Dashboard:** https://ledger-api-mba8.onrender.com
+* **Interactive API Docs (Swagger):** https://ledger-api-mba8.onrender.com/docs
+
 An ACID-compliant, double-entry financial ledger and team expense-splitting service built with **FastAPI**, **SQLAlchemy**, **Pandas**, and **Tailwind CSS**.
 
 ## Core Engineering Highlights
