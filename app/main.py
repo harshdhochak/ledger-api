@@ -1,5 +1,8 @@
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from app.database import Base, engine
 from app.routers import analytics, auth, wallets
 
@@ -24,9 +27,19 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+BASE_DIR = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = BASE_DIR / "frontend"
+
+app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
 app.include_router(auth.router)
 app.include_router(wallets.router)
 app.include_router(analytics.router)
+
+
+@app.get("/", include_in_schema=False)
+def serve_dashboard():
+    return FileResponse(str(FRONTEND_DIR / "index.html"))
 
 
 @app.get("/health", tags=["Health"])

@@ -1,11 +1,10 @@
-fastapi[standard]
+fastapi
+uvicorn[standard]
 sqlalchemy
 pydantic[email]
 passlib[bcrypt]
 bcrypt==4.0.1
 pyjwt
 pandas
-numpy
 pytest
 httpx
-python-dotenv

@@ -1,7 +1,9 @@
 import json
+import time
+import urllib.request
 import uuid
 from decimal import Decimal, ROUND_HALF_UP
-from typing import List, Optional
+from typing import Dict, List, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -18,20 +20,45 @@ from app.schemas import (
 
 router = APIRouter(prefix="/wallets", tags=["Wallets & Ledger"])
 
-# Reference FX rates relative to 1 USD (production-ready Decimal math)
-FX_RATES_TO_USD = {
-    "USD": Decimal("1.0000"),
-    "INR": Decimal("0.0118"),
-    "EUR": Decimal("1.0800"),
-    "GBP": Decimal("1.2700"),
+# Fallback FX rates relative to 1 USD (used if offline or during isolated tests)
+FALLBACK_RATES_TO_USD: Dict[str, Decimal] = {
+    "USD": Decimal("1.000000"),
+    "INR": Decimal("0.010830"),
+    "EUR": Decimal("1.080000"),
+    "GBP": Decimal("1.270000"),
 }
+
+_fx_cache = {"rates": FALLBACK_RATES_TO_USD.copy(), "expires_at": 0.0}
+
+
+def get_fx_rates_to_usd() -> Dict[str, Decimal]:
+    now = time.time()
+    if now < _fx_cache["expires_at"]:
+        return _fx_cache["rates"]
+
+    try:
+        req = urllib.request.urlopen(
+            "https://api.frankfurter.app/latest?from=USD&to=INR,EUR,GBP", timeout=2.0
+        )
+        data = json.loads(req.read().decode("utf-8"))
+        rates: Dict[str, Decimal] = {"USD": Decimal("1.000000")}
+        for curr, per_usd in data.get("rates", {}).items():
+            rates[curr] = (Decimal("1") / Decimal(str(per_usd))).quantize(
+                Decimal("0.000001"), rounding=ROUND_HALF_UP
+            )
+        _fx_cache["rates"] = rates
+        _fx_cache["expires_at"] = now + 600  # Cache live rates for 10 minutes
+        return rates
+    except Exception:
+        return _fx_cache["rates"]
 
 
 def convert_currency(amount: Decimal, from_curr: str, to_curr: str) -> Decimal:
     if from_curr == to_curr:
         return amount
-    usd_value = amount * FX_RATES_TO_USD[from_curr]
-    converted = usd_value / FX_RATES_TO_USD[to_curr]
+    rates = get_fx_rates_to_usd()
+    usd_value = amount * rates[from_curr]
+    converted = usd_value / rates[to_curr]
     return converted.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
@@ -48,7 +75,7 @@ def create_wallet(
         balance=payload.initial_deposit,
     )
     db.add(wallet)
-    db.flush()  # Populates wallet.id before commit
+    db.flush()
 
     if payload.initial_deposit > 0:
         db.add(
@@ -82,7 +109,6 @@ def transfer_funds(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    # 1. Return cached receipt immediately if this Idempotency-Key was already processed
     if idempotency_key:
         cached = (
             db.query(IdempotencyRecord)
@@ -98,7 +124,6 @@ def transfer_funds(
             return TransferReceipt(**json.loads(cached.response_body))
 
     try:
-        # 2. Fetch and validate source & destination wallets
         source = db.query(Wallet).filter(Wallet.id == payload.from_wallet_id).first()
         dest = db.query(Wallet).filter(Wallet.id == payload.to_wallet_id).first()
 
@@ -117,7 +142,6 @@ def transfer_funds(
                 detail="Insufficient wallet balance.",
             )
 
-        # 3. Compute FX conversion and execute double-entry update atomically
         credited_amount = convert_currency(payload.amount, source.currency, dest.currency)
         tx_ref = f"TXN-{uuid.uuid4().hex[:12].upper()}"
 
@@ -216,15 +240,20 @@ def split_team_expense(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Participant wallet {part.wallet_id} not found.",
                 )
-            if Decimal(str(member_wallet.balance)) < part.share_amount:
+
+            # Convert share FROM payer's bill currency INTO participant's wallet currency
+            debit_in_member_curr = convert_currency(
+                part.share_amount, payer.currency, member_wallet.currency
+            )
+
+            if Decimal(str(member_wallet.balance)) < debit_in_member_curr:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Wallet {part.wallet_id} has insufficient balance for split.",
+                    detail=f"Wallet {part.wallet_id} has insufficient balance ({debit_in_member_curr} {member_wallet.currency} required).",
                 )
 
-            credited = convert_currency(part.share_amount, member_wallet.currency, payer.currency)
-            member_wallet.balance = Decimal(str(member_wallet.balance)) - part.share_amount
-            payer.balance = Decimal(str(payer.balance)) + credited
+            member_wallet.balance = Decimal(str(member_wallet.balance)) - debit_in_member_curr
+            payer.balance = Decimal(str(payer.balance)) + part.share_amount
 
             db.add(
                 LedgerEntry(
@@ -232,8 +261,8 @@ def split_team_expense(
                     wallet_id=member_wallet.id,
                     entry_type="DEBIT",
                     category=payload.category,
-                    amount=part.share_amount,
-                    description=f"Split: {payload.description}",
+                    amount=debit_in_member_curr,
+                    description=f"Split ({part.share_amount} {payer.currency}): {payload.description}",
                 )
             )
             db.add(
@@ -242,11 +271,15 @@ def split_team_expense(
                     wallet_id=payer.id,
                     entry_type="CREDIT",
                     category=payload.category,
-                    amount=credited,
+                    amount=part.share_amount,
                     description=f"Split reimbursement: {payload.description}",
                 )
             )
-            settled.append({"from_wallet_id": member_wallet.id, "debited": str(part.share_amount)})
+            settled.append({
+                "from_wallet_id": member_wallet.id,
+                "debited": f"{debit_in_member_curr} {member_wallet.currency}",
+                "credited_to_payer": f"{part.share_amount} {payer.currency}",
+            })
 
         db.commit()
         return {"transaction_ref": tx_ref, "status": "SETTLED", "settlements": settled}
@@ -254,3 +287,37 @@ def split_team_expense(
     except HTTPException:
         db.rollback()
         raise
+
+
+@router.get("/transactions")
+def list_recent_transactions(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    user_wallets = db.query(Wallet).filter(Wallet.owner_id == current_user.id).all()
+    if not user_wallets:
+        return []
+
+    wallet_currency_map = {w.id: w.currency for w in user_wallets}
+
+    entries = (
+        db.query(LedgerEntry)
+        .filter(LedgerEntry.wallet_id.in_(wallet_currency_map.keys()))
+        .order_by(LedgerEntry.id.desc())
+        .limit(20)
+        .all()
+    )
+    return [
+        {
+            "id": e.id,
+            "transaction_ref": e.transaction_ref,
+            "wallet_id": e.wallet_id,
+            "entry_type": e.entry_type,
+            "amount": float(e.amount),
+            "currency": wallet_currency_map.get(e.wallet_id, ""),
+            "category": e.category,
+            "description": e.description,
+            "created_at": e.created_at.isoformat() if e.created_at else None,
+        }
+        for e in entries
+    ]

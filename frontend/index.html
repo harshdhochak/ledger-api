@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LedgerFlow — Multi-Currency Team Wallet & Ledger</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+
+  <!-- Top Navbar -->
+  <nav class="border-b border-slate-800 bg-slate-900/80 backdrop-blur sticky top-0 z-20">
+    <div class="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold">
+          LF
+        </div>
+        <div>
+          <h1 class="text-lg font-semibold tracking-tight text-white">LedgerFlow</h1>
+          <p class="text-xs text-slate-400">ACID Double-Entry, FX & Team Expense Ledger</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-4">
+        <a href="/docs" target="_blank" class="text-xs text-slate-300 hover:text-emerald-400 border border-slate-700 px-3 py-1.5 rounded-md transition">
+          Swagger API Docs ↗
+        </a>
+        <span id="user-badge" class="hidden text-xs bg-slate-800 text-emerald-400 px-3 py-1.5 rounded-full border border-slate-700"></span>
+        <button id="logout-btn" onclick="logout()" class="hidden text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 px-3 py-1.5 rounded-md transition">
+          Logout
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <!-- Toast Banner -->
+  <div id="toast" class="hidden max-w-6xl mx-auto mt-4 px-6">
+    <div id="toast-box" class="px-4 py-3 rounded-lg text-sm border"></div>
+  </div>
+
+  <!-- AUTH VIEW -->
+  <main id="auth-view" class="max-w-md mx-auto mt-16 px-6">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-xl">
+      <div class="flex gap-2 mb-6 bg-slate-950 p-1 rounded-lg border border-slate-800">
+        <button id="tab-login" onclick="switchAuthTab('login')" class="flex-1 py-2 text-sm font-medium rounded-md bg-emerald-600 text-white transition">
+          Sign In
+        </button>
+        <button id="tab-register" onclick="switchAuthTab('register')" class="flex-1 py-2 text-sm font-medium rounded-md text-slate-400 hover:text-white transition">
+          Create Account
+        </button>
+      </div>
+
+      <form id="auth-form" onsubmit="handleAuth(event)" class="space-y-4">
+        <div id="name-field" class="hidden">
+          <label class="block text-xs font-medium text-slate-400 mb-1">Full Name</label>
+          <input id="auth-name" type="text" placeholder="Harsh" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Email Address</label>
+          <input id="auth-email" type="email" required placeholder="harsh@example.com" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-slate-400 mb-1">Password</label>
+          <input id="auth-password" type="password" required minlength="6" placeholder="••••••••" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500" />
+        </div>
+        <button id="auth-submit" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2.5 rounded-lg text-sm transition">
+          Sign In
+        </button>
+      </form>
+    </div>
+  </main>
+
+  <!-- DASHBOARD VIEW -->
+  <main id="dashboard-view" class="hidden max-w-6xl mx-auto px-6 py-8 space-y-8">
+
+    <!-- Wallets Header & Grid -->
+    <section>
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-base font-semibold text-white">Your Multi-Currency Wallets</h2>
+        <button onclick="refreshAll()" class="text-xs text-slate-400 hover:text-white border border-slate-800 px-3 py-1.5 rounded-lg">
+          ↻ Refresh Balances
+        </button>
+      </div>
+      <div id="wallets-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </section>
+
+    <!-- Actions Row: Create Wallet + Idempotent FX Transfer + Team Expense Split -->
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+
+      <!-- Create Wallet Card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+        <h3 class="text-sm font-semibold text-white mb-1">Create New Wallet</h3>
+        <p class="text-xs text-slate-400 mb-4">Initialize an isolated currency ledger with an opening deposit.</p>
+        <form onsubmit="handleCreateWallet(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs text-slate-400 mb-1">Wallet Label</label>
+            <input id="w-name" type="text" required placeholder="e.g. Team Ops INR" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Currency</label>
+              <select id="w-currency" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500">
+                <option value="INR">INR (₹)</option>
+                <option value="USD">USD ($)</option>
+                <option value="EUR">EUR (€)</option>
+                <option value="GBP">GBP (£)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Initial Deposit</label>
+              <input id="w-deposit" type="number" step="0.01" min="0" value="10000.00" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+            </div>
+          </div>
+          <button type="submit" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-medium py-2.5 rounded-lg text-sm border border-slate-700 transition">
+            + Provision Wallet
+          </button>
+        </form>
+      </div>
+
+      <!-- Idempotent Multi-Currency Transfer Card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+        <div class="flex items-center justify-between mb-1">
+          <h3 class="text-sm font-semibold text-white">Idempotent FX Transfer</h3>
+          <span class="text-[11px] text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded">ACID</span>
+        </div>
+        <p class="text-xs text-slate-400 mb-4">Same key returns cached receipt without double-charging.</p>
+
+        <form onsubmit="handleTransfer(event)" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">From Wallet ID</label>
+              <input id="tx-from" type="number" required placeholder="1" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">To Wallet ID</label>
+              <input id="tx-to" type="number" required placeholder="2" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Amount</label>
+              <input id="tx-amount" type="number" step="0.01" min="0.01" required placeholder="100.00" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Category</label>
+              <select id="tx-category" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500">
+                <option value="TRANSFER">TRANSFER</option>
+                <option value="CLOUD">CLOUD</option>
+                <option value="FOOD">FOOD</option>
+                <option value="TRAVEL">TRAVEL</option>
+                <option value="UTILITIES">UTILITIES</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Description</label>
+              <input id="tx-desc" type="text" value="FX settlement" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500" />
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Idempotency-Key</label>
+              <div class="flex gap-1">
+                <input id="tx-idem" type="text" required class="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-xs font-mono text-amber-300 focus:outline-none focus:border-emerald-500" />
+                <button type="button" onclick="generateIdemKey()" class="px-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg text-xs">
+                  New
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2.5 rounded-lg text-sm transition">
+            Execute Atomic Transfer
+          </button>
+        </form>
+      </div>
+
+    <!-- Team Expense Split (Splitwise Engine) Card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+        <div class="flex items-center justify-between mb-1">
+          <h3 class="text-sm font-semibold text-white">Split Team Expense</h3>
+          <span class="text-[11px] text-sky-400 bg-sky-500/10 border border-sky-500/20 px-2 py-0.5 rounded">Multi-Wallet</span>
+        </div>
+        <p class="text-xs text-slate-400 mb-4">Settle an expense across wallets atomically (`POST /wallets/split-expense`).</p>
+
+        <form onsubmit="handleSplitExpense(event)" class="space-y-3">
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Payer Wallet ID</label>
+              <input id="sp-payer" type="number" required placeholder="1" oninput="updateSplitCurrencyLabel()" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500" />
+            </div>
+            <div>
+              <label id="sp-bill-label" class="block text-xs text-slate-400 mb-1">Total Bill Amount</label>
+              <input id="sp-total" type="number" step="0.01" min="0.01" required placeholder="500.00" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500" />
+            </div>
+          </div>
+
+          <div>
+            <label id="sp-shares-label" class="block text-xs text-slate-400 mb-1">Shares (`wallet_id:amount`, comma-separated)</label>
+            <input id="sp-shares" type="text" required placeholder="1:250, 2:250" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs font-mono text-sky-300 focus:outline-none focus:border-sky-500" />
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Category</label>
+              <select id="sp-category" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500">
+                <option value="FOOD">FOOD</option>
+                <option value="TRAVEL">TRAVEL</option>
+                <option value="CLOUD">CLOUD</option>
+                <option value="UTILITIES">UTILITIES</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Description</label>
+              <input id="sp-desc" type="text" value="Team dinner split" class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-sky-500" />
+            </div>
+          </div>
+
+          <button type="submit" class="w-full bg-sky-600 hover:bg-sky-500 text-white font-medium py-2.5 rounded-lg text-sm transition">
+            Settle Split Atomically
+          </button>
+        </form>
+      </div>
+
+    </section>
+    <!-- SQL Window-Function Analytics & Expense Breakdown Table -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-sm font-semibold text-white">Category Expense Breakdown (`DENSE_RANK()` SQL Window Query)</h3>
+          <p class="text-xs text-slate-400">Ranked spend distribution across categories and multi-currency ledger entries.</p>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">Rank</th>
+              <th class="py-2.5 px-3">Category</th>
+              <th class="py-2.5 px-3">Entries</th>
+              <th class="py-2.5 px-3">Total Debited</th>
+              <th class="py-2.5 px-3">Total Credited</th>
+              <th class="py-2.5 px-3 w-48">Outflow Share</th>
+            </tr>
+          </thead>
+          <tbody id="analytics-body" class="divide-y divide-slate-800/70 text-slate-200">
+            <tr><td colspan="6" class="py-4 px-3 text-xs text-slate-500">No ledger entries yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Recent Individual Transactions Feed with Timestamps -->
+    <section class="bg-slate-900 border border-slate-800 rounded-2xl p-6">
+      <div class="flex items-center justify-between mb-4">
+        <div>
+          <h3 class="text-sm font-semibold text-white">Recent Ledger Entries (Double-Entry Audit Log)</h3>
+          <p class="text-xs text-slate-400">Chronological audit trail with timestamps and paired DEBIT/CREDIT transaction references.</p>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-sm">
+          <thead class="text-xs uppercase text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">Timestamp</th>
+              <th class="py-2.5 px-3">Ref</th>
+              <th class="py-2.5 px-3">Wallet</th>
+              <th class="py-2.5 px-3">Type</th>
+              <th class="py-2.5 px-3">Category</th>
+              <th class="py-2.5 px-3">Amount</th>
+              <th class="py-2.5 px-3">Description</th>
+            </tr>
+          </thead>
+          <tbody id="tx-history-body" class="divide-y divide-slate-800/70 text-slate-200">
+            <tr><td colspan="7" class="py-4 px-3 text-xs text-slate-500">No transactions yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
